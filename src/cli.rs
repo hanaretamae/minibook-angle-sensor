@@ -2,8 +2,8 @@
 // Copyright 2024 Richard Halkyard <rhalkyard@gmail.com>
 // Copyright 2026 hanaretamae
 //
-// コマンドライン引数。angle-sensor.py と同じ引数に、sysfs へ直接書く
-// --tablet-mode-file を加えた。
+// コマンドライン引数。angle-sensor.py と同じ引数に、状態の伝え方
+// (--ltsm-configfs, --tablet-mode-file) と --reset を加えた。
 
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ pub const USAGE: &str = "\
 使い方: angle-sensor [オプション] [トリガーコマンド]
 
 2 つの加速度計を持つ 2-in-1 (Chuwi MiniBook X) のタブレットモード判定デーモン。
-状態が変わると、--tablet-mode-file に 1 (TABLET) か 0 (それ以外) を書き、
+状態が変わると、ファームウェアの LTSM を呼び (TABLET なら 1、それ以外は 0)、
 トリガーコマンドに旧状態と新状態 (UNKNOWN, CLOSED, LAPTOP, TABLET) を
 引数として付けて実行する。終了時は必ず LAPTOP に戻す。
 
@@ -31,9 +31,14 @@ pub const USAGE: &str = "\
   --base-accel PATH           本体側の加速度計 (既定: udev の ACCEL_LOCATION=base)
   --base-transform MATRIX     本体側に掛ける行列 (既定: udev の ACCEL_MOUNT_MATRIX)
   --lid-switch PATH           蓋スイッチの procfs (既定: /proc/acpi/button/lid/LID0)
+
+状態の伝え方 (LTSM の呼び方):
+  --ltsm-configfs DIR         acpi_configfs で SSDT を読み込んで LTSM を呼ぶ
+                              (DIR は通常 /sys/kernel/config/acpi/table)
   --tablet-mode-file PATH     状態を書く sysfs のファイル
                               (例: /sys/bus/acpi/devices/MDA6655:00/chuwi_ltsm_hack)
 
+  --reset                     センサーを読まずにラップトップモードに戻して終了する
   --debug                     計測値を表示する
   -h, --help                  この説明を表示する
 ";
@@ -47,7 +52,9 @@ pub struct Args {
     pub base_accel: Option<String>,
     pub base_transform: Option<Matrix3>,
     pub lid_switch: PathBuf,
+    pub ltsm_configfs: Option<PathBuf>,
     pub tablet_mode_file: Option<PathBuf>,
+    pub reset: bool,
     pub debug: bool,
     pub trigger_command: Option<Vec<String>>,
 }
@@ -67,7 +74,9 @@ impl Default for Args {
             base_accel: None,
             base_transform: None,
             lid_switch: "/proc/acpi/button/lid/LID0".into(),
+            ltsm_configfs: None,
             tablet_mode_file: None,
+            reset: false,
             debug: false,
             trigger_command: None,
         }
@@ -98,6 +107,7 @@ pub fn parse(mut argv: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         match name.as_str() {
             "-h" | "--help" => return Ok(None),
             "--debug" => args.debug = true,
+            "--reset" => args.reset = true,
             "--interval" => args.interval = number(value()?)?,
             "--threshold" => args.params.threshold = number(value()?)?,
             "--hysteresis" => args.params.hysteresis = number(value()?)?,
@@ -109,6 +119,7 @@ pub fn parse(mut argv: impl Iterator<Item = String>) -> Result<Option<Args>, Str
             "--base-transform" => args.base_transform = Some(parse_mount_matrix(&value()?)?),
             "--lid-switch" => args.lid_switch = value()?.into(),
             "--tablet-mode-file" => args.tablet_mode_file = Some(value()?.into()),
+            "--ltsm-configfs" => args.ltsm_configfs = Some(value()?.into()),
             s if s.starts_with('-') && s != "-" => return Err(format!("不明なオプション {s}")),
             _ => {
                 if args.trigger_command.is_some() {
@@ -152,6 +163,9 @@ mod tests {
             "1,0,0;0,1,0;0,0,1",
             "--tablet-mode-file",
             "/sys/bus/acpi/devices/MDA6655:00/chuwi_ltsm_hack",
+            "--ltsm-configfs",
+            "/sys/kernel/config/acpi/table",
+            "--reset",
             "/run/current-system/sw/bin/chuwi-tablet-control",
         ])
         .unwrap()
@@ -170,6 +184,12 @@ mod tests {
             a.tablet_mode_file.as_deref(),
             Some("/sys/bus/acpi/devices/MDA6655:00/chuwi_ltsm_hack".as_ref())
         );
+        assert_eq!(
+            a.ltsm_configfs.as_deref(),
+            Some("/sys/kernel/config/acpi/table".as_ref())
+        );
+        assert!(a.reset);
+        assert!(!a.debug);
         assert_eq!(
             a.trigger_command,
             Some(vec![

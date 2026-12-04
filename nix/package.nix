@@ -12,6 +12,7 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ../Cargo.toml
       ../Cargo.lock
+      ../acpi
       ../deny.toml
       ../src
     ];
@@ -19,7 +20,7 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ../Cargo.lock;
 
-  # cargo test (判定処理、引数、sysfs・udev の読み書き) はビルド時に実行される
+  # cargo test (判定処理、引数、sysfs・udev の読み書き、SSDT の生成) はビルド時に実行される
 
   meta = {
     inherit (cargo.package) description;

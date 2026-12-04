@@ -36,22 +36,29 @@ let
   ++ optArg "--display-transform" cfg.displayTransform
   ++ optArg "--base-accel" cfg.baseAccel
   ++ optArg "--base-transform" cfg.baseTransform
-  ++ optArg "--tablet-mode-file" cfg.tabletModeFile
+  ++ ltsmArgs
   ++ cfg.extraArgs;
 
-  file = lib.escapeShellArg cfg.tabletModeFile;
+  configfs = cfg.backend == "configfs";
+
+  # ファームウェアの LTSM の呼び方
+  ltsmArgs =
+    if configfs then
+      [
+        "--ltsm-configfs"
+        cfg.configfsDir
+      ]
+    else
+      [
+        "--tablet-mode-file"
+        cfg.tabletModeFile
+      ];
 
   # sysfs の属性 (root のみ書き込み可) をサービスのグループに開ける。
   # 属性はカーネルモジュールが作るので、tmpfiles ではなく起動のたびに設定する。
   grantTabletModeFile = pkgs.writeShellScript "angle-sensor-grant" ''
-    ${pkgs.coreutils}/bin/chgrp ${cfg.user} ${file}
-    ${pkgs.coreutils}/bin/chmod 0220 ${file}
-  '';
-
-  # 異常終了や SIGKILL でもラップトップモードに戻す (タブレットモードでは
-  # ファームウェアがキーボードとタッチパッドを止めているため)
-  resetTabletMode = pkgs.writeShellScript "angle-sensor-reset" ''
-    printf 0 > ${file}
+    ${pkgs.coreutils}/bin/chgrp ${cfg.user} ${lib.escapeShellArg cfg.tabletModeFile}
+    ${pkgs.coreutils}/bin/chmod 0220 ${lib.escapeShellArg cfg.tabletModeFile}
   '';
 in
 {
@@ -65,13 +72,32 @@ in
       description = "使う angle-sensor のパッケージ。";
     };
 
-    tabletModeFile = mkOption {
-      type = types.nullOr types.str;
-      default = "/sys/bus/acpi/devices/MDA6655:00/chuwi_ltsm_hack";
+    backend = mkOption {
+      type = types.enum [
+        "configfs"
+        "sysfs"
+      ];
+      default = "configfs";
       description = ''
-        状態 (1 = タブレット、0 = それ以外) を書く sysfs のファイル。
-        既定は chuwi-ltsm-hack モジュールの属性。null にすると書かない。
+        ファームウェアの ACPI メソッド LTSM の呼び方。
+        - configfs: カーネル同梱の acpi_configfs で LTSM を呼ぶ SSDT を読み込む。
+          外部のカーネルモジュールは要らないが、サービスは configfs に書くため
+          CAP_DAC_OVERRIDE を持つ (lockdown が有効だと使えない)。
+        - sysfs: chuwi-ltsm-hack モジュールの属性 (tabletModeFile) に書く。
+          モジュールは別に用意する。
       '';
+    };
+
+    configfsDir = mkOption {
+      type = types.str;
+      default = "/sys/kernel/config/acpi/table";
+      description = "backend = configfs で使う acpi_configfs のディレクトリ。";
+    };
+
+    tabletModeFile = mkOption {
+      type = types.str;
+      default = "/sys/bus/acpi/devices/MDA6655:00/chuwi_ltsm_hack";
+      description = "backend = sysfs で 1 (タブレット) か 0 を書く sysfs のファイル。";
     };
 
     displayAccel = mkOption {
@@ -156,24 +182,48 @@ in
     };
     users.groups.${cfg.user} = { };
 
+    boot.kernelModules = lib.optional configfs "acpi_configfs";
+
     # 起動のきっかけ (wantedBy や udev の SYSTEMD_WANTS) はホスト側で決める
     systemd.services.minibook-angle-sensor = {
       description = "Chuwi MiniBook X hinge-angle / tablet-mode detection";
-      after = [ "systemd-udev-settle.service" ];
+      after = [
+        "systemd-udev-settle.service"
+      ]
+      ++ lib.optionals configfs [
+        "systemd-modules-load.service"
+        "sys-kernel-config.mount"
+      ];
+      requires = lib.optional configfs "sys-kernel-config.mount";
       serviceConfig = {
-        ExecStartPre = lib.optional (cfg.tabletModeFile != null) "+${grantTabletModeFile}";
+        ExecStartPre = lib.optional (!configfs) "+${grantTabletModeFile}";
         ExecStart = lib.escapeShellArgs ([ (lib.getExe cfg.package) ] ++ args);
-        ExecStopPost = lib.optional (cfg.tabletModeFile != null) "-+${resetTabletMode}";
+        # 異常終了や SIGKILL でもラップトップモードに戻す (タブレットモードでは
+        # ファームウェアがキーボードとタッチパッドを止めているため)。root で実行する。
+        ExecStopPost = "-+${
+          lib.escapeShellArgs (
+            [
+              (lib.getExe cfg.package)
+              "--reset"
+            ]
+            ++ ltsmArgs
+          )
+        }";
         Restart = "on-failure";
         RestartSec = 2;
 
         User = cfg.user;
         Group = cfg.user;
 
-        # hardening
-        # sysfs の属性に書くので ProtectKernelTunables は使わない (/sys が読み取り専用になる)。
-        # /proc/acpi/button を読むので ProcSubset=pid も使わない。
-        CapabilityBoundingSet = "";
+        # configfs: root 所有の acpi/table に項目を作るため CAP_DAC_OVERRIDE だけを持ち、
+        #   書き込めるのは configfsDir だけにする (/sys と /proc/sys は読み取り専用)。
+        # sysfs: 属性はグループに開けてあるので特権は持たない。/sys に書くので
+        #   ProtectKernelTunables は使わない。
+        # どちらも /proc/acpi/button を読むので ProcSubset=pid は使わない。
+        AmbientCapabilities = lib.optional configfs "CAP_DAC_OVERRIDE";
+        CapabilityBoundingSet = if configfs then "CAP_DAC_OVERRIDE" else "";
+        ProtectKernelTunables = configfs;
+        ReadWritePaths = lib.optional configfs cfg.configfsDir;
         IPAddressDeny = "any";
         LockPersonality = true;
         MemoryDenyWriteExecute = true;

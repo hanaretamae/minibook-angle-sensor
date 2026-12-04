@@ -5,10 +5,11 @@
 // 2 つの加速度計を持つ 2-in-1 (Chuwi MiniBook X) のヒンジ角を監視し、
 // タブレットモードを切り替える常駐プログラム。
 // bazmonk/minibook-dual-accelerometer の angle-sensor.py を Rust に移植し、
-// sysfs への直接の書き込みなどを加えた。変更点は README.md を参照。
+// configfs での LTSM の呼び出しなどを加えた。変更点は docs/license.md を参照。
 
 #[macro_use]
 mod log;
+mod acpi;
 mod cli;
 mod device;
 mod tablet;
@@ -19,21 +20,45 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use acpi::LtsmConfigfs;
 use device::{Accel, LidSwitch, TabletModeFile};
 use tablet::{Matrix3, Outcome, TabletState, Tracker, Vec3, magnitude};
 
-/// 状態の変化を外に伝える (sysfs への書き込みとトリガーコマンド)
+/// 状態の変化を外に伝える (ファームウェアの LTSM とトリガーコマンド)
 struct Notifier {
+    configfs: Option<LtsmConfigfs>,
     file: Option<TabletModeFile>,
     command: Option<Vec<String>>,
 }
 
 impl Notifier {
+    fn is_empty(&self) -> bool {
+        self.configfs.is_none() && self.file.is_none() && self.command.is_none()
+    }
+
+    /// 設定されたすべての方法で LTSM を呼ぶ。失敗しても残りは試す。
+    fn set_ltsm(&self, tablet: bool) -> Result<(), String> {
+        let mut errors = Vec::new();
+        if let Some(c) = &self.configfs
+            && let Err(e) = c.call(tablet)
+        {
+            errors.push(e);
+        }
+        if let Some(f) = &self.file
+            && let Err(e) = f.write(tablet)
+        {
+            errors.push(e);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
     fn notify(&self, old: TabletState, new: TabletState) {
         info!("状態が変わりました: {old} -> {new}");
-        if let Some(file) = &self.file
-            && let Err(e) = file.write(new == TabletState::Tablet)
-        {
+        if let Err(e) = self.set_ltsm(new == TabletState::Tablet) {
             error!("{e}");
         }
         if let Some((program, rest)) = self.command.as_deref().and_then(<[String]>::split_first) {
@@ -128,6 +153,29 @@ fn run() -> Result<(), String> {
     };
     log::set_debug(args.debug);
 
+    let notifier = Notifier {
+        configfs: args.ltsm_configfs.as_deref().map(LtsmConfigfs::new),
+        file: args.tablet_mode_file.map(TabletModeFile::new),
+        command: args.trigger_command,
+    };
+    if let Some(c) = &notifier.configfs {
+        info!("{} で SSDT を読み込んで LTSM を呼びます", c.dir().display());
+    }
+    if let Some(f) = &notifier.file {
+        info!("状態を {} に書きます", f.path().display());
+    }
+
+    if args.reset {
+        if notifier.configfs.is_none() && notifier.file.is_none() {
+            return Err("--reset には --ltsm-configfs か --tablet-mode-file が必要です".into());
+        }
+        info!("ラップトップモードに戻します");
+        return notifier.set_ltsm(false);
+    }
+    if notifier.is_empty() {
+        warn!("LTSM の呼び方もトリガーコマンドもないので、判定結果を表示するだけです");
+    }
+
     let sensors = Sensors {
         display: open_accel(
             "display",
@@ -137,16 +185,6 @@ fn run() -> Result<(), String> {
         base: open_accel("base", args.base_accel.as_deref(), args.base_transform)?,
         lid: LidSwitch::open(&args.lid_switch)?,
     };
-    let notifier = Notifier {
-        file: args.tablet_mode_file.map(TabletModeFile::new),
-        command: args.trigger_command,
-    };
-    if let Some(f) = &notifier.file {
-        info!("状態を {} に書きます", f.path().display());
-    }
-    if notifier.file.is_none() && notifier.command.is_none() {
-        warn!("--tablet-mode-file もトリガーコマンドもないので、判定結果を表示するだけです");
-    }
 
     let stop = Arc::new(AtomicBool::new(false));
     for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {

@@ -46,6 +46,16 @@
         rustfmt = cargoCheck "rustfmt" [ pkgs.rustfmt ] "cargo fmt --check";
         # 依存のライセンスと取得元 (deny.toml)
         deny = cargoCheck "deny" [ pkgs.cargo-deny ] "cargo deny --offline check licenses bans sources";
+        # acpi/ltsm.asl を iasl でコンパイルし直し、cargo test が比べる acpi/ltsm{0,1}.aml と
+        # 本体 (ヘッダーの 36 バイトより後ろ) が同じかを確かめる
+        ssdt = pkgs.runCommand "ssdt-check" { nativeBuildInputs = [ pkgs.acpica-tools ]; } ''
+          for arg in 0 1; do
+            sed "s/LTSMARG/LTSM$arg/; s/(ARG)/($arg)/" ${./acpi/ltsm.asl} > ltsm$arg.asl
+            iasl -p ltsm$arg ltsm$arg.asl
+            cmp <(tail -c +37 ltsm$arg.aml) <(tail -c +37 ${./acpi}/ltsm$arg.aml)
+          done
+          touch $out
+        '';
         nixfmt = pkgs.runCommand "nixfmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
           nixfmt --check ${./flake.nix} ${./nix}/*.nix
           touch $out
