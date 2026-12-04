@@ -12,6 +12,9 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 const HEADER_LEN: usize = 36;
+const ACPI_DEVICES: &str = "/sys/bus/acpi/devices";
+/// LTSM を持つデバイスの ACPI パス (sysfs の path 属性の表記)
+const LTSM_DEVICE: &str = "\\_SB_.ACMK";
 const OEM_ID: &[u8; 6] = b"ANGSEN";
 const COMPILER_ID: &[u8; 4] = b"RUST";
 
@@ -80,15 +83,29 @@ impl LtsmConfigfs {
     pub fn call(&self, tablet: bool) -> Result<(), String> {
         self.remove_item()?;
         fs::create_dir(&self.item).map_err(|e| {
-            format!(
-                "{} を作れません (acpi_configfs が読み込まれているか確認してください): {e}",
-                self.item.display()
-            )
+            let hint = if e.kind() == ErrorKind::NotFound {
+                " (acpi_configfs が読み込まれているか確認してください)"
+            } else {
+                ""
+            };
+            format!("{} を作れません{hint}: {e}", self.item.display())
         })?;
         let result = self.load(&ltsm_table(tablet));
-        // 読み込みに成功していればテーブルを外す (LTSM はすでに実行済み)
+        // 成否にかかわらずテーブルを外す (読み込めていれば LTSM は実行済み)
         let removed = self.remove_item();
         result.and(removed)
+    }
+
+    /// SSDT は LTSM がなければ何もせずに読み込まれ、失敗として分からないので、
+    /// 先に LTSM を持つデバイス (\_SB_.ACMK) があるかを確かめる
+    pub fn check_device() -> Result<(), String> {
+        if has_device(Path::new(ACPI_DEVICES), LTSM_DEVICE) {
+            Ok(())
+        } else {
+            Err(format!(
+                "ACPI デバイス {LTSM_DEVICE} が見つかりません (Chuwi MiniBook X ではない?)"
+            ))
+        }
     }
 
     fn load(&self, table: &[u8]) -> Result<(), String> {
@@ -109,6 +126,16 @@ impl LtsmConfigfs {
             )),
         }
     }
+}
+
+/// acpi_devices の下に、path 属性が path のデバイスがあるか
+fn has_device(acpi_devices: &Path, path: &str) -> bool {
+    let Ok(entries) = fs::read_dir(acpi_devices) else {
+        return false;
+    };
+    entries
+        .filter_map(Result::ok)
+        .any(|e| fs::read_to_string(e.path().join("path")).is_ok_and(|p| p.trim() == path))
 }
 
 #[cfg(test)]
@@ -155,6 +182,19 @@ mod tests {
         ));
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn finds_the_ltsm_device_by_acpi_path() {
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("PNP0C0D:00")).unwrap();
+        fs::write(dir.join("PNP0C0D:00/path"), "\\_SB_.PC00.LPCB.H_EC.LID0\n").unwrap();
+        assert!(!has_device(&dir, LTSM_DEVICE));
+        fs::create_dir_all(dir.join("MDA6655:00")).unwrap();
+        fs::write(dir.join("MDA6655:00/path"), "\\_SB_.ACMK\n").unwrap();
+        assert!(has_device(&dir, LTSM_DEVICE));
+        assert!(!has_device(&dir.join("missing"), LTSM_DEVICE));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

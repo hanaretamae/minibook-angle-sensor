@@ -133,7 +133,9 @@ in
     };
 
     interval = mkOption {
-      type = types.numbers.between 0 3600;
+      type = types.addCheck types.number (x: x > 0 && x <= 3600) // {
+        description = "0 より大きく 3600 以下の数";
+      };
       default = 0.5;
       description = "計測の間隔 (秒)。";
     };

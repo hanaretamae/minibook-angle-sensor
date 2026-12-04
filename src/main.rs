@@ -151,7 +151,7 @@ fn run() -> Result<(), String> {
         print!("{}", cli::USAGE);
         return Ok(());
     };
-    log::set_debug(args.debug);
+    log::init(args.debug);
 
     let notifier = Notifier {
         configfs: args.ltsm_configfs.as_deref().map(LtsmConfigfs::new),
@@ -160,6 +160,9 @@ fn run() -> Result<(), String> {
     };
     if let Some(c) = &notifier.configfs {
         info!("{} で SSDT を読み込んで LTSM を呼びます", c.dir().display());
+    }
+    if notifier.configfs.is_some() {
+        LtsmConfigfs::check_device()?;
     }
     if let Some(f) = &notifier.file {
         info!("状態を {} に書きます", f.path().display());

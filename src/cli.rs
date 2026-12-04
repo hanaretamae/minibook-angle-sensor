@@ -135,8 +135,9 @@ pub fn parse(mut argv: impl Iterator<Item = String>) -> Result<Option<Args>, Str
         }
     }
     // Duration::from_secs_f64 は負や巨大な値で panic するので先に弾く
-    if !(0.0..=3600.0).contains(&args.interval) {
-        return Err("--interval は 0 から 3600 の間にしてください".into());
+    // 0 だと待たずに回り続けるので正の値だけにする
+    if !(args.interval > 0.0 && args.interval <= 3600.0) {
+        return Err("--interval は 0 より大きく 3600 以下にしてください".into());
     }
     Ok(Some(args))
 }
@@ -214,6 +215,7 @@ mod tests {
             &["--threshold", "abc"],
             &["--threshold", "nan"],
             &["--interval", "-1"],
+            &["--interval", "0"],
             &["--interval", "1e300"],
             &["--base-transform", "1,0,0"],
             &["--unknown"],
