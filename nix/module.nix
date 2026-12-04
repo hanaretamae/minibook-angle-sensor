@@ -186,9 +186,13 @@ in
 
     boot.kernelModules = lib.optional configfs "acpi_configfs";
 
-    # 起動のきっかけ (wantedBy や udev の SYSTEMD_WANTS) はホスト側で決める
     systemd.services.minibook-angle-sensor = {
       description = "Chuwi MiniBook X hinge-angle / tablet-mode detection";
+      # 起動時と nixos-rebuild switch で起動する。加速度計の登録時に起動したいときは、
+      # ホストの udev ルールで ENV{SYSTEMD_WANTS}="minibook-angle-sensor.service" を付ける
+      wantedBy = [ "multi-user.target" ];
+      # 起動直後は加速度計の登録が間に合わず失敗することがあるので、再試行をやめない
+      startLimitIntervalSec = 0;
       after = [
         "systemd-udev-settle.service"
       ]

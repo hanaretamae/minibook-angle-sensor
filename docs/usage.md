@@ -44,11 +44,7 @@ Python 版の引数とトリガーコマンドの呼び出し方 (`コマンド 
     nixosConfigurations.minibook = nixpkgs.lib.nixosSystem {
       modules = [
         minibook-angle-sensor.nixosModules.default
-        {
-          services.minibook-angle-sensor.enable = true;
-          # 起動のきっかけはホスト側で決める (例: udev ルールの ENV{SYSTEMD_WANTS})
-          systemd.services.minibook-angle-sensor.wantedBy = [ "multi-user.target" ];
-        }
+        { services.minibook-angle-sensor.enable = true; }
       ];
     };
   };
@@ -62,5 +58,6 @@ Python 版の引数とトリガーコマンドの呼び出し方 (`コマンド 
 - 専用のシステムユーザー `angle-sensor` で動き、root では動きません。
 - configfs 方式: root 所有の `acpi/table` に項目を作るため `CAP_DAC_OVERRIDE` だけを持ちます。書き込めるのは `configfsDir` だけで、`/sys` と `/proc/sys` は読み取り専用です。`acpi_configfs` は起動時に読み込みます。
 - sysfs 方式: 起動前に `chuwi_ltsm_hack` 属性のグループを `angle-sensor` に変え、グループに書き込みを許可します。特権は持ちません。
+- サービスは起動時と `nixos-rebuild switch` で起動します。加速度計の登録が間に合わず失敗しても、2 秒ごとに再試行し続けます。
 - 異常終了や SIGKILL のあとも、`ExecStopPost` で `angle-sensor --reset` を root で実行してラップトップモードに戻します。
 - systemd のサンドボックスで、ネットワーク、デバイス、ホームディレクトリ、特権のあるシステムコールを使えなくしています。
