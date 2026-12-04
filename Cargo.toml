@@ -1,0 +1,24 @@
+[package]
+name = "minibook-angle-sensor"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Hinge-angle / tablet-mode detection daemon for the Chuwi MiniBook X"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/hanaretamae/minibook-angle-sensor"
+publish = false
+
+[[bin]]
+name = "angle-sensor"
+path = "src/main.rs"
+
+[dependencies]
+signal-hook = { version = "0.4", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
