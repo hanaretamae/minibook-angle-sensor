@@ -1,7 +1,7 @@
 {
   description = "Hinge-angle / tablet-mode detection daemon for the Chuwi MiniBook X";
 
-  inputs.nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
   outputs =
     { self, nixpkgs }:
