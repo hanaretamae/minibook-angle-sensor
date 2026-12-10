@@ -1,4 +1,5 @@
 # angle-sensor を systemd サービスとして動かす NixOS モジュール
+self:
 {
   config,
   lib,
@@ -66,9 +67,9 @@ in
 
     package = mkOption {
       type = types.package;
-      default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalExpression "pkgs.callPackage ./nix/package.nix { }";
-      description = "使う angle-sensor のパッケージ。既定ではシステムの nixpkgs (pkgs) でビルドする。";
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      defaultText = lib.literalExpression "minibook-angle-sensor.packages.\${system}.default";
+      description = "使う angle-sensor のパッケージ。";
     };
 
     backend = mkOption {
