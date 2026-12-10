@@ -51,7 +51,7 @@ Python 版の引数とトリガーコマンドの呼び出し方 (`コマンド 
 }
 ```
 
-オプションは [`nix/module.nix`](../nix/module.nix) を参照してください。`backend` で `configfs` (既定) と `sysfs` を選びます。パッケージは `packages.x86_64-linux.default` と `overlays.default` でも使えます。
+オプションは [`nix/module.nix`](../nix/module.nix) を参照してください。`backend` で `configfs` (既定) と `sysfs` を選びます。モジュールのパッケージ (`package`) は、既定でシステムの nixpkgs (`pkgs`) でビルドします。パッケージは `packages.x86_64-linux.default` と `overlays.default` でも使えます。
 
 ### サービスの権限
 

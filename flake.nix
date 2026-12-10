@@ -37,7 +37,7 @@
         minibook-angle-sensor = final.callPackage ./nix/package.nix { };
       };
 
-      nixosModules.default = import ./nix/module.nix self;
+      nixosModules.default = ./nix/module.nix;
 
       checks.${system} = {
         # ビルドと cargo test
