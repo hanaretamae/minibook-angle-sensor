@@ -1,31 +1,31 @@
-# ADR 0001: LTSM を acpi_configfs で呼ぶ
+# ADR 0001 — Call LTSM via acpi_configfs
 
-- **Status:** 採用 (2026-12-04)
+- **Status** — Accepted (2026-12-04)
 
 ## Context
 
-MiniBook X のファームウェアは、ACPI メソッド `\_SB.ACMK.LTSM (Arg0)` でタブレットモードを切り替える。`LTSM` は EC の `KBCD` (キーボードとタッチパッドの停止)、ACPI NVS の `PB1E`、`VBDS` を更新し、`Notify (HIDD, 0xCC/0xCD)` で `intel-hid` にタブレットモードのイベントを出させる。`PB1E` はサスペンドからの復帰時に `VGBS` が参照する。
+The MiniBook X firmware switches tablet mode through the ACPI method `\_SB.ACMK.LTSM (Arg0)`. `LTSM` updates `KBCD` in the embedded controller (EC) to disable the keyboard and touchpad in tablet mode. It also updates `PB1E` in ACPI NVS and `VBDS`, then uses `Notify (HIDD, 0xCC/0xCD)` to make `intel-hid` emit a tablet mode event. On resume from suspend, `VGBS` reads `PB1E`.
 
-上流は、`LTSM` を呼ぶ sysfs 属性を作る外部カーネルモジュール (`chuwi-ltsm-hack`) を使う。外部モジュールはカーネルを更新するたびにビルドし直す必要がある。
+Upstream uses an out-of-tree kernel module (`chuwi-ltsm-hack`) to expose a sysfs attribute that calls `LTSM`. Each kernel update requires rebuilding the module.
 
 ## Decision
 
-カーネル同梱の `acpi_configfs` で、module-level code として `LTSM (0 か 1)` を呼ぶだけの SSDT ([`acpi/ltsm.asl`](../../acpi/ltsm.asl)) を読み込み、すぐに取り外す。SSDT は `src/acpi.rs` が組み立てる。
+Use the kernel's `acpi_configfs` module to load an SSDT whose module-level code simply calls `LTSM` with `0` or `1`, then immediately unload the table. `src/acpi.rs` assembles the SSDT shown in [`acpi/ltsm.asl`](../../acpi/ltsm.asl).
 
-実機 (MiniBook X N150、Linux 7.3.7) で、SSDT の読み込みにより `KBCD` が `00` → `03` → `00` と変わることを確認した。
+On a MiniBook X N150 running Linux 7.3.7, loading the tables changed `KBCD` from `00` to `03` and back to `00`.
 
 ## Alternatives
 
-- **`chuwi-ltsm-hack` (外部モジュール):** `LTSM` を呼ぶ権限だけを渡せるが、外部モジュールのビルドが要る。`backend = "sysfs"` として残す。
-- **eBPF:** BPF から `acpi_evaluate_object` を呼ぶ手段がない。
-- **Rust のカーネルモジュール:** ACPI メソッドと sysfs 属性の安全なラッパーがなく、外部モジュールのビルドも残る。
-- **`ec_sys` (write_support) で `KBCD` を書き、uinput でイベントを出す:** `PB1E` を更新できない (`STRICT_DEVMEM`) ため、復帰時にファームウェアがキーボードを有効に戻す。EC 全体への書き込みを許すことにもなる。
-- **AML デバッガー (`acpidbg`):** `CONFIG_ACPI_DEBUGGER` が無効。
-- **WMI:** DSDT に WMI デバイスがない。
+- **`chuwi-ltsm-hack` (out-of-tree module)** allows the service to call only `LTSM` but requires a separate kernel module build. It remains available as `backend = "sysfs"`.
+- **eBPF** provides no way to call `acpi_evaluate_object` from BPF.
+- **A Rust kernel module** lacks safe wrappers for ACPI methods and sysfs attributes and still requires an out-of-tree build.
+- **Writing `KBCD` via `ec_sys` (`write_support`) and emitting events via uinput** leaves `PB1E` unchanged because of `STRICT_DEVMEM`. The firmware would re-enable the keyboard on resume. This approach would also allow writes to the entire EC.
+- **The AML debugger (`acpidbg`)** requires `CONFIG_ACPI_DEBUGGER`, which is disabled.
+- **WMI** requires a WMI device, which the DSDT lacks.
 
 ## Consequences
 
-- 外部カーネルモジュールが要らなくなる。
-- サービスは任意の AML を実行できる立場になる (sysfs 方式では `LTSM` だけ)。`CAP_DAC_OVERRIDE` だけを与え、書き込みを `acpi/table` に絞って緩和する。
-- カーネルの lockdown (`LOCKDOWN_ACPI_TABLES`) を有効にすると使えない。その場合は sysfs 方式に戻す。
-- 同じ内容のテーブルはカーネルが使い回すため、読み込みを繰り返してもテーブルは 2 つ分しか残らない (実機のログで 2 回目以降に新しいテーブルが登録されないことから判断した)。
+- The default backend works without an out-of-tree kernel module.
+- The service can execute arbitrary AML. The sysfs backend limits it to calling `LTSM`. To mitigate the risk, grant only `CAP_DAC_OVERRIDE` and restrict writes to `acpi/table`.
+- Kernel lockdown (`LOCKDOWN_ACPI_TABLES`) prevents this approach. Use the sysfs backend when lockdown is enabled.
+- The kernel appears to reuse identical tables, leaving only two tables after repeated loads. Logs from the device showed no new registrations on subsequent loads.

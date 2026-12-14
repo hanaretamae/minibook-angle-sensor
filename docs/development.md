@@ -1,41 +1,41 @@
-# 開発ガイド
+# Development guide
 
-## 検証
+## Verification
 
-リポジトリのルートで実行します。
+Run this command from the repository root.
 
 ```sh
 nix flake check
 ```
 
-次の検査を実行します。定義は [`flake.nix`](../flake.nix) の `checks` にあります。
+The `checks` attribute in [`flake.nix`](../flake.nix) defines the following checks.
 
-- `package`: ビルドと `cargo test` (判定処理、引数、sysfs・udev の読み書き、SSDT の生成)
-- `clippy`: `cargo clippy --all-targets -- -D warnings`
-- `rustfmt`: `cargo fmt --check`
-- `deny`: 依存のライセンスと取得元 ([`deny.toml`](../deny.toml))
-- `ssdt`: [`acpi/ltsm.asl`](../acpi/ltsm.asl) を iasl でコンパイルし直し、テストが比べる `acpi/ltsm{0,1}.aml` と同じかを確認
-- `nixfmt`: Nix ファイルの整形
+- `package` builds the daemon and runs `cargo test`. Tests cover state detection, argument parsing, sysfs and udev access, and SSDT generation.
+- `clippy` runs `cargo clippy --all-targets --offline -- -D warnings`.
+- `rustfmt` runs `cargo fmt --check`.
+- `deny` checks dependency licenses, bans, and sources against [`deny.toml`](../deny.toml).
+- `ssdt` recompiles [`acpi/ltsm.asl`](../acpi/ltsm.asl) with `iasl` and compares the table bodies after the 36-byte headers with those in the test fixtures `acpi/ltsm{0,1}.aml`.
+- `nixfmt` checks formatting of the Nix files.
 
-既知の脆弱性は、RustSec のデータベースを取得する必要があるため `nix flake check` には含めていません。開発環境で実行します。
+Checking for known vulnerabilities requires downloading the RustSec advisory database. This check runs separately from `nix flake check`. Run it in the development shell.
 
 ```sh
 cargo audit
 ```
 
-## 開発環境
+## Development shell
 
 ```sh
 nix develop
 ```
 
-cargo、clippy、rustfmt、rust-analyzer、cargo-audit、cargo-deny が入ります。
+The shell provides Cargo, Clippy, rustfmt, rust-analyzer, cargo-audit, and cargo-deny.
 
-## 構成
+## Source layout
 
-- [`src/tablet.rs`](../src/tablet.rs): ヒンジ角の計算と状態の判定。ハードウェアに触れない
-- [`src/device.rs`](../src/device.rs): sysfs・procfs・udev データベースの読み取りと sysfs への書き込み
-- [`src/acpi.rs`](../src/acpi.rs): LTSM を呼ぶ SSDT の生成と acpi_configfs への読み込み ([`acpi/`](../acpi) に ASL と iasl の出力)
-- [`src/cli.rs`](../src/cli.rs): コマンドライン引数
-- [`src/main.rs`](../src/main.rs): 計測のループ、状態の通知、終了時の安全策
-- [`nix/package.nix`](../nix/package.nix)、[`nix/module.nix`](../nix/module.nix): Nix パッケージと NixOS モジュール
+- [`src/tablet.rs`](../src/tablet.rs) calculates the hinge angle and determines the state independently of the hardware.
+- [`src/device.rs`](../src/device.rs) reads sysfs, procfs, and the udev database and writes to sysfs.
+- [`src/acpi.rs`](../src/acpi.rs) generates an SSDT that calls LTSM and loads it via `acpi_configfs`. [`acpi/`](../acpi) contains the ASL source and `iasl` output.
+- [`src/cli.rs`](../src/cli.rs) parses command-line arguments.
+- [`src/main.rs`](../src/main.rs) runs the polling loop, reports state changes, and restores laptop mode on exit.
+- [`nix/package.nix`](../nix/package.nix) defines the Nix package and [`nix/module.nix`](../nix/module.nix) defines the NixOS module.
